@@ -34,7 +34,6 @@ permissions:
 jobs:
   daily:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
     env:
       # secrets.* cannot be used in step `if:` conditions, so the two
       # optional secrets are mirrored into env and tested from there.
@@ -101,7 +100,6 @@ jobs:
       - name: Build anime index (optional)
         id: anime
         if: env.TMDB_READ_TOKEN != ''
-        timeout-minutes: 200
         continue-on-error: true
         run: |
           if [ -f scripts/anime_daily.sh ]; then
