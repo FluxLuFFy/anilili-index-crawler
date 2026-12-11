@@ -1,9 +1,10 @@
 name: daily
 
-# Rebuilds the Anilili metadata index (comics from AniList; anime too once
-# scripts/anime_daily.sh lands) and uploads out/ to the Hugging Face dataset
-# my4nk/anilili-index. Without an HF_TOKEN secret the result is kept as a
-# workflow artifact instead, so the crawl is never wasted.
+# COMICS ONLY. Anime is not rebuilt here: the anime tree on Hugging Face
+# mirrors sanilili/media-index (synced manually). This workflow crawls
+# comics from AniList and uploads out/comics to the HF dataset
+# my4nk/anilili-index. Scheduled runs use update (daily/incremental) mode.
+# Without an HF_TOKEN secret the result is kept as a workflow artifact.
 #
 # First run: Actions -> daily -> Run workflow -> mode: full
 # (walks the whole catalogue once, ~1-1.5 h at AniList's degraded rate
@@ -38,7 +39,6 @@ jobs:
       # secrets.* cannot be used in step `if:` conditions, so the two
       # optional secrets are mirrored into env and tested from there.
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
       HF_DATASET: my4nk/anilili-index
     steps:
       - uses: actions/checkout@v4
@@ -82,9 +82,8 @@ jobs:
           --out out/comics
           --cache-dir .cache/comics
 
-      # Upload comics immediately so they land even if the optional anime
-      # build later fails or times out (a cold anime rebuild exceeds the
-      # job timeout; comics must never wait behind it).
+      # Comics upload immediately after the crawl; nothing runs after it
+      # that could block or overwrite it.
       - name: Upload comics to Hugging Face
         if: env.HF_TOKEN != ''
         run: >-
@@ -93,30 +92,6 @@ jobs:
           --path-in-repo "comics"
           --commit-message "comics update $(date -u +%F) (mode: ${{ steps.mode.outputs.mode }})"
 
-      # Anime half of the dataset. Only runs when the TMDB secret exists;
-      # scripts/anime_daily.sh is added separately and is expected to
-      # write into out/anime/. Capped + continue-on-error so a slow cold
-      # rebuild can never block the comics upload or the cache save.
-      - name: Build anime index (optional)
-        id: anime
-        if: env.TMDB_READ_TOKEN != ''
-        continue-on-error: true
-        run: |
-          if [ -f scripts/anime_daily.sh ]; then
-            bash scripts/anime_daily.sh
-          else
-            echo "TMDB_READ_TOKEN is set but scripts/anime_daily.sh does not exist yet; skipping anime."
-          fi
-
-      # Final full upload only when the anime build succeeded, so a
-      # partial anime tree never overwrites the good seed on HF.
-      - name: Upload to Hugging Face
-        if: env.HF_TOKEN != '' && steps.anime.outcome == 'success'
-        run: >-
-          python3 scripts/upload_hf.py
-          --folder out
-          --path-in-repo ""
-          --commit-message "daily update $(date -u +%F) (mode: ${{ steps.mode.outputs.mode }})"
 
       - name: Warn that HF upload was skipped
         if: env.HF_TOKEN == ''
