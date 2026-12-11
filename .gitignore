@@ -1,0 +1,8 @@
+out/
+build/
+cache/
+.cache/
+app/build/
+__pycache__/
+*.pyc
+.venv/

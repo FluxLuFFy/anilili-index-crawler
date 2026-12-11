@@ -1,0 +1,115 @@
+name: daily
+
+# Rebuilds the Anilili metadata index (comics from AniList; anime too once
+# scripts/anime_daily.sh lands) and uploads out/ to the Hugging Face dataset
+# my4nk/anilili-index. Without an HF_TOKEN secret the result is kept as a
+# workflow artifact instead, so the crawl is never wasted.
+#
+# First run: Actions -> daily -> Run workflow -> mode: full
+# (walks the whole catalogue once, ~1-1.5 h at AniList's degraded rate
+# limit; resumable via the cache if it is interrupted).
+# After that the daily schedule keeps it fresh incrementally.
+
+on:
+  schedule:
+    - cron: "0 5 * * *" # 05:00 UTC daily
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Comics crawl mode (full = whole catalogue, first run; daily = incremental; seed = lists only)"
+        type: choice
+        options:
+          - daily
+          - full
+          - seed
+        default: daily
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      # secrets.* cannot be used in step `if:` conditions, so the two
+      # optional secrets are mirrored into env and tested from there.
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+      HF_DATASET: my4nk/anilili-index
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install huggingface_hub
+        run: pip install huggingface_hub
+
+      # Rolling cache: each run restores the newest comics cache and saves
+      # it back under a fresh key, so full crawls resume where they stopped
+      # and daily runs merge into the existing catalogue.
+      - name: Restore comics crawl cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/comics
+          key: comics-cache-${{ github.run_id }}
+          restore-keys: |
+            comics-cache-
+
+      - name: Pick crawl mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "mode=${{ inputs.mode }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=daily" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Crawl comics (AniList)
+        run: >-
+          python3 scripts/comics_crawl.py
+          --mode "${{ steps.mode.outputs.mode }}"
+          --out out/comics
+          --cache-dir .cache/comics
+
+      # Anime half of the dataset. Only runs when the TMDB secret exists;
+      # scripts/anime_daily.sh is added separately and is expected to
+      # write into out/anime/.
+      - name: Build anime index (optional)
+        if: env.TMDB_READ_TOKEN != ''
+        run: |
+          if [ -f scripts/anime_daily.sh ]; then
+            bash scripts/anime_daily.sh
+          else
+            echo "TMDB_READ_TOKEN is set but scripts/anime_daily.sh does not exist yet; skipping anime."
+          fi
+
+      - name: Upload to Hugging Face
+        if: env.HF_TOKEN != ''
+        run: >-
+          python3 scripts/upload_hf.py
+          --folder out
+          --path-in-repo ""
+          --commit-message "daily update $(date -u +%F) (mode: ${{ steps.mode.outputs.mode }})"
+
+      - name: Warn that HF upload was skipped
+        if: env.HF_TOKEN == ''
+        run: >-
+          echo "::warning::HF_TOKEN secret is not set, so the dataset was
+          NOT uploaded to Hugging Face. Keeping out/ as the 'dataset-seed'
+          workflow artifact instead. Add a Hugging Face write token as the
+          HF_TOKEN secret to enable uploads."
+
+      - name: Keep dataset as workflow artifact (no HF token)
+        if: env.HF_TOKEN == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: dataset-seed
+          path: out
+          retention-days: 7
