@@ -8,8 +8,8 @@ Modes:
   seed   Fetch the shelf/list queries (top 500 each, genre top 200) and emit
          cards/details/search/mappings for the union of fetched titles.
          Fast bootstrap; NOT the full catalogue (stats.complete=false).
-  full   Walk the whole catalogue in id windows (id_greater/id_lesser,
-         10,000 ids per window, sort ID) and emit packed shards. Resumable
+  full   Walk the whole catalogue in id windows (id_in lists,
+         2,500 ids per window, sort ID) and emit packed shards. Resumable
          via --cache-dir: finished windows are skipped on re-run.
   daily  Incremental refresh: recently-updated walk (capped at 5,000),
          hot top-5,000 by popularity, plus the shelf lists. Merged into
@@ -48,7 +48,7 @@ ANILIST_URL = "https://graphql.anilist.co"
 SCHEMA_VERSION = 1
 PER_PAGE_MAX = 50
 PAGE_DEPTH_CAP = 5000  # page * perPage must not exceed this
-ID_WINDOW = 10000
+ID_WINDOW = 2500  # ids per id_in window
 
 # The 18 AniList genres (same vocabulary the app hardcodes).
 GENRES = [
@@ -141,8 +141,8 @@ DETAIL_ONLY_FIELDS = (
 )
 
 
-def build_page_query(sort, country=None, genre=None, id_greater=None,
-                     id_lesser=None, is_adult=None):
+def build_page_query(sort, country=None, genre=None, id_in=None,
+                     is_adult=None):
     """Build a Page query containing only the filters actually supplied.
 
     (Passing null for an AniList filter argument is not reliably the same
@@ -161,14 +161,10 @@ def build_page_query(sort, country=None, genre=None, id_greater=None,
         var_defs.append("$genreIn: [String]")
         args.append("genre_in: $genreIn")
         variables["genreIn"] = [genre]
-    if id_greater is not None:
-        var_defs.append("$idGreater: Int")
-        args.append("id_greater: $idGreater")
-        variables["idGreater"] = id_greater
-    if id_lesser is not None:
-        var_defs.append("$idLesser: Int")
-        args.append("id_lesser: $idLesser")
-        variables["idLesser"] = id_lesser
+    if id_in is not None:
+        var_defs.append("$idIn: [Int]")
+        args.append("id_in: $idIn")
+        variables["idIn"] = list(id_in)
     if is_adult is not None:
         var_defs.append("$isAdult: Boolean")
         args.append("isAdult: $isAdult")
@@ -644,11 +640,11 @@ def crawl_full(client, cache, per_page, max_id=None, force=False,
 
 def _crawl_window(client, cache, lo, hi, per_page, max_pages=None):
     """Fetch every format=MANGA title with lo <= id < hi, via
-    id_greater=lo-1 and id_lesser=hi, so windows tile the id space with
+    an explicit id_in list, so windows tile the id space with
     no gaps or overlaps. Splits the window if it somehow holds more
     than the 5,000 page-depth cap of manga entries."""
     query, variables = build_page_query(
-        sort="ID", id_greater=lo - 1, id_lesser=hi)
+        sort="ID", id_in=range(lo, hi))
     found = 0
     page = 1
     while True:
@@ -741,8 +737,8 @@ def dry_run(mode):
                         dict(sort="POPULARITY_DESC")))
     if mode == "full":
         samples.append(("full: max-id probe", dict(sort="ID_DESC")))
-        samples.append(("full: id window 0-10000",
-                        dict(sort="ID", id_greater=-1, id_lesser=10000)))
+        samples.append(("full: id window 0-2500",
+                        dict(sort="ID", id_in=range(0, ID_WINDOW))))
     for label, kwargs in samples:
         query, variables = build_page_query(**kwargs)
         variables = dict(variables, page=1, perPage=PER_PAGE_MAX)
