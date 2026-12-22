@@ -13,9 +13,11 @@ paid, GitHub Actions on a public repo are free. The dataset has two halves:
   [AniList GraphQL API](https://graphql.anilist.co) (`type: MANGA`,
   `format_in: [MANGA]` only; manga vs manhwa vs manhua is
   `countryOfOrigin` JP/KR/CN/TW). Metadata only — no chapters, no pages.
-- **`anime/`** — anime metadata (AniList + TMDB), built by
-  `scripts/anime_daily.sh`. The daily workflow runs **anime first, then
-  manga/comics**; an anime failure does not block the comics half.
+- **`anime/`** — anime metadata mirrored from
+  [sanilili/media-index](https://github.com/sanilili/media-index) `data/`
+  (refreshed daily upstream; no local anime build). The daily workflow
+  runs **anime first, then manga/comics**; an anime failure does not
+  block the comics half.
   Note: **`lili.json` stream URLs are excluded for now, pending a
   decision** on whether stream URLs belong in a public dataset at all.
 

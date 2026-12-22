@@ -1,11 +1,12 @@
 name: daily
 
-# ANIME FIRST, THEN MANGA (comics). Anime is built by scripts/anime_daily.sh
-# (AniList + TMDB, needs TMDB_READ_TOKEN) and uploaded to anime/ on the HF
-# dataset my4nk/anilili-index; then comics are crawled from AniList and
-# uploaded to comics/. Scheduled runs use daily/incremental mode for comics.
-# An anime failure does not block the comics half. Without an HF_TOKEN
-# secret the result is kept as a workflow artifact.
+# ANIME FIRST, THEN MANGA (comics). Anime is mirrored from
+# sanilili/media-index (data/ tree, refreshed daily upstream) and uploaded
+# to anime/ on the HF dataset my4nk/anilili-index; then comics are crawled
+# from AniList and uploaded to comics/. Scheduled runs use
+# daily/incremental mode for comics. An anime failure does not block the
+# comics half. Without an HF_TOKEN secret the result is kept as a
+# workflow artifact. lili.json stream URLs are never mirrored.
 #
 # First run: Actions -> daily -> Run workflow -> mode: full
 # (walks the whole catalogue once, ~1-1.5 h at AniList's degraded rate
@@ -41,7 +42,6 @@ jobs:
       # optional secrets are mirrored into env and tested from there.
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_DATASET: my4nk/anilili-index
-      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,28 +58,24 @@ jobs:
           fi
 
 
-      # Rolling cache for the anime builders (catalog/episodes/anizip/recs
-      # and the filler/dub/skip state), so daily runs resume incrementally
-      # instead of re-walking everything from scratch.
-      - name: Restore anime build cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            build
-            app/build
-          key: anime-cache-${{ github.run_id }}
-          restore-keys: |
-            anime-cache-
-
-      # ANIME FIRST: build and upload the anime half before comics start.
-      # continue-on-error so an anime failure never blocks the manga half;
-      # the failure still shows in the run log/summary.
-      - name: Build anime index (AniList + TMDB)
+      # ANIME FIRST: mirror sanilili/media-index data/ (no local build,
+      # no cache needed -- upstream refreshes it daily). Sparse shallow
+      # clone so only data/ is downloaded. continue-on-error so an anime
+      # failure never blocks the manga half.
+      - name: Download anime index from sanilili/media-index
         id: anime
-        if: env.TMDB_READ_TOKEN != ''
         continue-on-error: true
-        timeout-minutes: 180
-        run: bash scripts/anime_daily.sh
+        timeout-minutes: 30
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/sanilili/media-index.git upstream-anime
+          git -C upstream-anime sparse-checkout set data
+          mkdir -p out/anime
+          cp -r upstream-anime/data/. out/anime/
+          # Never publish stream URL files to the public dataset.
+          find out/anime -name 'lili.json' -delete
+          echo "anime files: $(find out/anime -type f | wc -l)"
+          head -c 300 out/anime/stats.json; echo
 
       - name: Upload anime to Hugging Face
         if: env.HF_TOKEN != '' && steps.anime.outcome == 'success'
@@ -90,12 +86,11 @@ jobs:
           --path-in-repo "anime"
           --commit-message "anime update $(date -u +%F)"
 
-      - name: Warn that anime build was skipped or failed
-        if: env.TMDB_READ_TOKEN == '' || steps.anime.outcome != 'success'
+      - name: Warn that anime mirror failed
+        if: steps.anime.outcome != 'success'
         run: >-
           echo "::warning::Anime half not updated this run
-          (TMDB token present: ${{ env.TMDB_READ_TOKEN != '' }},
-          build outcome: ${{ steps.anime.outcome }}). Comics half continues."
+          (mirror outcome: ${{ steps.anime.outcome }}). Comics half continues."
 
       # Rolling cache: each run restores the newest comics cache and saves
       # it back under a fresh key, so full crawls resume where they stopped
