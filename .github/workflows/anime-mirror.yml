@@ -1,0 +1,44 @@
+name: anime-mirror
+
+# Every day at 18:00 IST (12:30 UTC): mirror sanilili/media-index data/
+# to anime/ on the HF dataset my4nk/anilili-index. Manga/comics are
+# handled by the daily workflow; this one is anime only.
+
+on:
+  schedule:
+    - cron: "30 12 * * *" # 12:30 UTC = 18:00 IST daily
+  workflow_dispatch:
+
+concurrency:
+  group: anime-mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      HF_DATASET: my4nk/anilili-index
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Mirror anime from sanilili/media-index to Hugging Face
+        if: env.HF_TOKEN != ''
+        timeout-minutes: 30
+        run: bash scripts/mirror_anime.sh
+
+      - name: Warn that HF upload was skipped
+        if: env.HF_TOKEN == ''
+        run: >-
+          echo "::warning::HF_TOKEN secret is not set, so the anime mirror
+          was NOT uploaded to Hugging Face."
