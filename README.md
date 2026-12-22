@@ -14,9 +14,10 @@ paid, GitHub Actions on a public repo are free. The dataset has two halves:
   `format_in: [MANGA]` only; manga vs manhwa vs manhua is
   `countryOfOrigin` JP/KR/CN/TW). Metadata only — no chapters, no pages.
 - **`anime/`** — anime metadata (AniList + TMDB), built by
-  `scripts/anime_daily.sh` when present. Note: **`lili.json` stream URLs
-  are excluded for now, pending a decision** on whether stream URLs belong
-  in a public dataset at all.
+  `scripts/anime_daily.sh`. The daily workflow runs **anime first, then
+  manga/comics**; an anime failure does not block the comics half.
+  Note: **`lili.json` stream URLs are excluded for now, pending a
+  decision** on whether stream URLs belong in a public dataset at all.
 
 Adult (`isAdult`) titles are included in cards/details with their flag set,
 and excluded from every list file.
